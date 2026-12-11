@@ -165,14 +165,7 @@ def clean_mri_data(mri_raw):
     # Remove highly missing features
     mri_clean = mri_clean.drop(columns=cols_to_drop)
 
-    # Report cleaning results
-    print("\n--- HIGH MISSINGNESS FEATURE REMOVAL ---")
-    print("Original MRI features:", len(mri_features))
-    print("Removed MRI features:", len(cols_to_drop))
-    print("Removed columns:", cols_to_drop)
-    print("Remaining MRI features:", len(mri_features) - len(cols_to_drop))
-
-        # Identify remaining MRI features
+    # Identify remaining MRI features
     mri_features = [
         col for col in mri_clean.columns
         if col.startswith("ST")
@@ -197,67 +190,108 @@ def clean_mri_data(mri_raw):
     return mri_clean
 
 # ==========================================
-# 5. Validate the cleaned MRI dataset
+# 5. Select baseline MRI records
 # ==========================================
 
-def validate_mri_data(mri_clean):
-    """Validate the cleaned FreeSurfer MRI dataset."""
+def select_baseline_mri(mri_clean):
+    """Select the earliest available MRI for each participant."""
 
-    print("\n--- CLEANED MRI DATA VALIDATION ---")
+    print("\n--- BASELINE MRI SELECTION ---")
+
+    # Create a copy of the cleaned dataset
+    mri_baseline = mri_clean.copy()
+
+    # Convert examination dates
+    mri_baseline["EXAMDATE"] = pd.to_datetime(
+        mri_baseline["EXAMDATE"], errors="coerce"
+    )
+
+    # Remove records without valid subject IDs or examination dates
+    mri_baseline = mri_baseline.dropna(
+        subset=["PTID", "EXAMDATE"]
+    )
+
+    # Sort MRI records by participant and examination date
+    mri_baseline = mri_baseline.sort_values(
+        by=["PTID", "EXAMDATE", "IMAGEUID"]
+    )
+
+    # Select the earliest MRI record for each participant
+    mri_baseline = mri_baseline.drop_duplicates(
+        subset="PTID", keep="first"
+    )
+
+    # Reset index
+    mri_baseline = mri_baseline.reset_index(drop=True)
+
+    # Report baseline selection results
+    print("Original MRI records:", len(mri_clean))
+    print("Original unique subjects:", mri_clean["PTID"].nunique())
+    print("Selected MRI records:", len(mri_baseline))
+    print("Selected unique subjects:", mri_baseline["PTID"].nunique())
+    print("Excluded records:", len(mri_clean) - len(mri_baseline))
+
+    return mri_baseline
+
+# ==========================================
+# 6. Validate the final baseline MRI dataset
+# ==========================================
+
+def validate_final_mri_data(mri_baseline):
+    """Validate the final baseline FreeSurfer MRI dataset."""
+
+    print("\n--- FINAL BASELINE MRI DATA VALIDATION ---")
 
     # Identify remaining MRI features
     mri_features = [
-        col for col in mri_clean.columns
+        col for col in mri_baseline.columns
         if col.startswith("ST")
         and col.endswith(("SV", "CV", "SA", "TA", "TS"))
     ]
 
     # Dataset dimensions
-    print("Number of records:", mri_clean.shape[0])
-    print("Number of columns:", mri_clean.shape[1])
-    print("Unique subjects:", mri_clean["PTID"].nunique())
-    print("Unique MRI images:", mri_clean["IMAGEUID"].nunique())
+    print("Number of records:", mri_baseline.shape[0])
+    print("Number of columns:", mri_baseline.shape[1])
+    print("Unique subjects:", mri_baseline["PTID"].nunique())
+    print("Unique MRI images:", mri_baseline["IMAGEUID"].nunique())
     print("Remaining MRI features:", len(mri_features))
 
     # Check duplicated rows
-    print("Duplicated rows:", mri_clean.duplicated().sum())
+    print("Duplicated rows:", mri_baseline.duplicated().sum())
 
     # Check highly missing MRI features
-    missing_pct = mri_clean[mri_features].isna().mean() * 100
+    missing_pct = mri_baseline[mri_features].isna().mean() * 100
 
     print("MRI features with >90% missingness:",
           (missing_pct > 90).sum())
 
     # Check records with no MRI measurements
     print("Records with all MRI features missing:",
-          mri_clean[mri_features].isna().all(axis=1).sum())
+          mri_baseline[mri_features].isna().all(axis=1).sum())
 
     # Check magnetic field strength
     print("\n--- MAGNETIC FIELD STRENGTH ---")
-    print(mri_clean["FIELD_STRENGTH"].value_counts(dropna=False))
+    print(mri_baseline["FIELD_STRENGTH"].value_counts(dropna=False))
 
     # Check quality control
     print("\n--- QUALITY CONTROL ---")
-    print(mri_clean["OVERALLQC"].value_counts(dropna=False))
+    print(mri_baseline["OVERALLQC"].value_counts(dropna=False))
 
-    # Validate cleaning criteria
-    assert not mri_clean.empty, \
-        "Cleaned dataset is empty"
+    # Validate participant uniqueness
+    assert mri_baseline["PTID"].is_unique, \
+        "Duplicated participants detected"
 
-    assert len(mri_features) > 0, \
-        "No MRI features remain"
+    # Validate examination dates
+    assert mri_baseline["EXAMDATE"].notna().all(), \
+        "Missing examination dates detected"
 
-    assert mri_clean.columns.is_unique, \
-        "Duplicated column names detected"
+    # Validate subject identifiers
+    assert mri_baseline["PTID"].notna().all(), \
+        "Missing participant identifiers detected"
 
-    assert (missing_pct > 90).sum() == 0, \
-        "Highly missing MRI features still exist"
+    print("\n--- SELECTED VISIT CODE DISTRIBUTION ---")
+    print(mri_baseline["VISCODE2"].value_counts(dropna=False))
 
-    assert mri_clean[mri_features].isna().all(axis=1).sum() == 0, \
-        "Records with no MRI measurements still exist"
-
-    print("\nAll validation checks passed successfully!")
-    
 # ==========================================
 # ============ Execution block =============
 # ==========================================
@@ -265,14 +299,17 @@ def main():
     # Load raw dataset
     mri_raw = load_mri_data("ucsf_fsx7.csv")
 
-    # Inspect the raw dataset
+    # Inspect the raw dataseta
     inspect_mri_data(mri_raw)
 
     # Clean the dataset
     mri_clean = clean_mri_data(mri_raw)
 
-    # Validate the cleaned dataset
-    validate_mri_data(mri_clean)
+    # Select baseline MRI cohort
+    mri_baseline = select_baseline_mri(mri_clean)
+
+    # Validate the final baseline dataset
+    validate_final_mri_data(mri_baseline)
 
 if __name__ == "__main__":
     main()
